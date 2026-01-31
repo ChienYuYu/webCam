@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>運動攝影機 Web 錄影工具</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; background: #f0f2f5; }
+        .container { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        video { width: 640px; height: 360px; background: #000; border-radius: 4px; margin-bottom: 10px; }
+        .controls { display: flex; gap: 10px; margin-bottom: 20px; }
+        button { padding: 10px 20px; cursor: pointer; border: none; border-radius: 4px; font-weight: bold; }
+        #startBtn { background: #28a745; color: white; }
+        #stopBtn { background: #dc3545; color: white; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        select { padding: 8px; width: 100%; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Web 錄影工具</h2>
+    
+    <label for="videoSource">選擇攝影機：</label>
+    <select id="videoSource"></select>
+
+    <video id="preview" autoplay playsinline muted></video>
+
+    <div class="controls">
+        <button id="startBtn">開始錄影</button>
+        <button id="stopBtn" disabled>停止錄影</button>
+    </div>
+
+    <div id="status">狀態：待機中</div>
+    <div id="downloadLink"></div>
+</div>
+
+<script>
+    const videoElement = document.getElementById('preview');
+    const videoSelect = document.getElementById('videoSource');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const statusText = document.getElementById('status');
+    const downloadContainer = document.getElementById('downloadLink');
+
+    let mediaRecorder;
+    let recordedChunks = [];
+
+    // 1. 列出所有攝影機
+    async function getDevices() {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        videoSelect.innerHTML = '';
+        devices.forEach(device => {
+            if (device.kind === 'videoinput') {
+                const option = document.createElement('option');
+                option.value = device.deviceId;
+                option.text = device.label || `攝影機 ${videoSelect.length + 1}`;
+                videoSelect.appendChild(option);
+            }
+        });
+    }
+
+    // 2. 切換攝影機並顯示預覽
+    async function startPreview() {
+        if (window.stream) {
+            window.stream.getTracks().forEach(track => track.stop());
+        }
+        
+        const constraints = {
+            video: { deviceId: videoSelect.value ? { exact: videoSelect.value } : undefined }
+        };
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            window.stream = stream;
+            videoElement.srcObject = stream;
+            
+            // 初始化錄影器
+            setupRecorder(stream);
+        } catch (e) {
+            console.error('無法存取攝影機:', e);
+            statusText.innerText = "狀態：無法存取攝影機，請檢查權限或連接。";
+        }
+    }
+
+    // 3. 設定錄影邏輯
+    function setupRecorder(stream) {
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+
+        mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0) {
+                recordedChunks.push(event.data);
+            }
+        };
+
+        mediaRecorder.onstop = () => {
+            const blob = new Blob(recordedChunks, { type: 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `recording_${new Date().getTime()}.webm`;
+            a.innerText = '點此下載最後一次錄影檔案';
+            a.style.display = 'block';
+            a.style.marginTop = '10px';
+            
+            downloadContainer.innerHTML = '';
+            downloadContainer.appendChild(a);
+        };
+    }
+
+    // 按鈕事件
+    startBtn.onclick = () => {
+        recordedChunks = [];
+        mediaRecorder.start();
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        statusText.innerText = "狀態：🔴 錄影中...";
+    };
+
+    stopBtn.onclick = () => {
+        mediaRecorder.stop();
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        statusText.innerText = "狀態：錄影已停止並準備下載。";
+    };
+
+    // 監聽攝影機切換
+    videoSelect.onchange = startPreview;
+
+    // 初始化
+    navigator.mediaDevices.getUserMedia({ video: true }) // 先請求權限
+        .then(() => {
+            getDevices().then(startPreview);
+        });
+</script>
+
+</body>
+</html>

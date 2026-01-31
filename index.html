@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>camSample - WebSocket</title>
+    <style>
+        body { font-family: sans-serif; background: #eceff1; display: flex; justify-content: center; padding: 30px; }
+        .card { background: white; width: 600px; padding: 25px; border-radius: 12px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        .video-container { width: 100%; background: #000; aspect-ratio: 16/9; margin: 15px 0; border-radius: 8px; overflow: hidden; }
+        video { width: 100%; height: 100%; }
+        .btn-row { display: flex; gap: 10px; }
+        .btn { flex: 1; padding: 15px; text-align: center; color: white; border-radius: 8px; cursor: pointer; font-weight: bold; user-select: none; }
+        #startBtn { background: #2e7d32; }
+        #stopBtn { background: #c62828; opacity: 0.3; pointer-events: none; }
+        #stopBtn.active { opacity: 1; pointer-events: auto; }
+        .disabled { opacity: 0.3 !important; pointer-events: none !important; }
+        #logBox { margin-top: 15px; background: #263238; color: #4caf50; padding: 10px; height: 100px; overflow-y: auto; font-size: 12px; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2 style="margin:0 0 10px 0;">WebSocket 錄影控制台</h2>
+    <div id="connStatus" style="color: orange;">🔌 正在連接伺服器...</div>
+    
+    <select id="camSelect" style="width: 100%; margin: 10px 0; padding: 8px;"></select>
+
+    <div class="video-container">
+        <video id="preview" autoplay playsinline muted></video>
+    </div>
+
+    <div class="btn-row">
+        <span id="startBtn" class="btn">開始錄影</span>
+        <span id="stopBtn" class="btn">停止錄影</span>
+    </div>
+
+    <div id="logBox">系統日誌待機中...</div>
+</div>
+
+<script>
+    const preview = document.getElementById('preview');
+    const camSelect = document.getElementById('camSelect');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const logBox = document.getElementById('logBox');
+    const connStatus = document.getElementById('connStatus');
+
+    let socket;
+    let recorder;
+    let stream;
+    let sliceTimer;
+
+    function addLog(m) {
+        logBox.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${m}</div>`;
+        logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    // 1. 初始化 WebSocket
+    function connectWS() {
+        socket = new WebSocket('ws://localhost:3000');
+        socket.binaryType = 'arraybuffer'; // 確保傳送二進位數據
+
+        socket.onopen = () => {
+            connStatus.innerText = "🟢 伺服器已連線";
+            connStatus.style.color = "green";
+            addLog("WebSocket 連線成功");
+        };
+
+        socket.onclose = () => {
+            connStatus.innerText = "🔴 連線中斷，請重新整理";
+            connStatus.style.color = "red";
+            addLog("警告：伺服器連線已斷開");
+        };
+    }
+
+    // 2. 初始化攝影機
+    async function initCam() {
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            camSelect.innerHTML = devices.filter(d => d.kind === 'videoinput')
+                .map(d => `<option value="${d.deviceId}">${d.label || '攝影機'}</option>`).join('');
+            preview.srcObject = stream;
+        } catch (e) { addLog("無法啟動攝影機: " + e.message); }
+    }
+
+    // 3. 開始錄影邏輯
+    startBtn.onclick = () => {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+            alert("伺服器未連線，請先啟動 backend.js");
+            return;
+        }
+
+        recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus' });
+        
+        recorder.ondataavailable = (e) => {
+            if (e.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+                // 直接透過 WebSocket 傳送 Blob 數據
+                socket.send(e.data);
+                addLog(`已傳送片段: ${Math.round(e.data.size/1024)} KB`);
+            }
+        };
+
+        recorder.start();
+        
+        // 每 10 秒切片
+        sliceTimer = setInterval(() => {
+            if (recorder.state === 'recording') recorder.requestData();
+        }, 10000);
+
+        startBtn.classList.add('disabled');
+        stopBtn.classList.add('active');
+        addLog("🔴 錄影開始...");
+    };
+
+    stopBtn.onclick = () => {
+        clearInterval(sliceTimer);
+        recorder.stop();
+        startBtn.classList.remove('disabled');
+        stopBtn.classList.remove('active');
+        addLog("錄影停止並完成同步");
+    };
+
+    connectWS();
+    initCam();
+</script>
+
+</body>
+</html>
